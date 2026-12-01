@@ -41,6 +41,7 @@ print_lock = threading.Lock()
 class Post:
     def __init__(self, post_soup: bs4.Tag):
         self.post_soup = post_soup
+        self.mcid = ""
 
         ptext = post_soup.select("div.fr-view")
         classvals = post_soup.attrs["class"]
@@ -260,6 +261,18 @@ def video_save(post: Post):
         return
 
     try:
+        preview = post.post_soup.select_one("video.videoPreview[src]")
+        if preview is not None:
+            preview_url = html.unescape(preview.attrs["src"])
+            tmp_path = vpath + ".tmp"
+            response = scraper.get(preview_url, stream=True)
+            response.raise_for_status()
+            with open(tmp_path, "wb") as out_file:
+                shutil.copyfileobj(response.raw, out_file)
+            del response
+            os.replace(tmp_path, vpath)
+            return
+
         videoBlock = post.post_soup.select("div.videoBlock a")
         if len(videoBlock) == 0:
             if post.store_url is None:
@@ -498,6 +511,23 @@ def process_page_worker():
 if __name__ == "__main__":
     config.read('config.ini')
     max_workers = max(int(config.get('General', 'max_workers')), 1)
+
+    direct_post_url = next(
+        (arg for arg in sys.argv[1:] if urllib.parse.urlparse(arg).scheme in ("http", "https")),
+        None,
+    )
+    if direct_post_url:
+        print(f"[Main] Downloading single post: {direct_post_url}")
+        try:
+            response = scraper.get(direct_post_url)
+            response.raise_for_status()
+            parse_and_get(response.text)
+        except KeyboardInterrupt:
+            sys.exit(0)
+        except Exception:
+            import traceback
+            print(traceback.format_exc())
+        sys.exit(0)
 
     if len(sys.argv) >= 2:
         user_hash = sys.argv[1]
